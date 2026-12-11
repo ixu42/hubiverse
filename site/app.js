@@ -13,6 +13,27 @@ const airportLabel = (airport) => `${airport.code} — ${airport.city ? airport.
 let airports, routes, catalog, origin, selected, globe;
 let visible = [];
 
+// Remove marketing attribution without reloading or losing the selected airport.
+function withoutTracking(value) {
+  const url = new URL(value);
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^utm_/i.test(key)) url.searchParams.delete(key);
+  }
+  return url;
+}
+
+function cleanCurrentUrl() {
+  const url = withoutTracking(location.href);
+  if (url.href !== location.href) history.replaceState(history.state, "", url);
+  return url;
+}
+
+function shareAirportUrl(code) {
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set("airport", code);
+  return url;
+}
+
 async function readData(name) {
   const response = await fetch(`data/${name}.json`);
   if (!response.ok) throw new Error(`Could not load ${name} (HTTP ${response.status})`);
@@ -26,21 +47,21 @@ function element(tag, value, className) {
   return node;
 }
 
-function viewAirport(airport, altitude = 2.45) {
+function viewAirport(airport, altitude = 2.25) {
   globe?.pointOfView({ lat: airport.lat, lng: airport.lng, altitude }, reducedMotion.matches ? 0 : 850);
 }
 
 async function setupGlobe() {
   const host = byId("globe");
   try {
-    const texture = new Image();
-    texture.src = "assets/earth.png";
-    await texture.decode();
-    const map = new window.Globe(host, { animateIn: !reducedMotion.matches })
+    const map = new window.Globe(host, {
+      animateIn: !reducedMotion.matches,
+      rendererConfig: { antialias: true, alpha: true },
+    })
       .backgroundColor("#00000000")
-      .globeImageUrl(texture.src)
-      .atmosphereColor("#568dce")
-      .atmosphereAltitude(0.13)
+      .atmosphereColor("#609aff")
+      .atmosphereAltitude(0.085)
+      .globeCurvatureResolution(2)
       .pointColor("color")
       .pointAltitude("altitude")
       .pointRadius("radius")
@@ -50,16 +71,46 @@ async function setupGlobe() {
         if (point.code !== origin.code) inspect(point.code);
       })
       .arcColor("color")
-      .arcAltitudeAutoScale(0.36)
+      .arcStroke("stroke")
+      .arcCurveResolution(96)
+      .arcAltitudeAutoScale(0.32)
       .arcsTransitionDuration(0)
       .arcDashLength(reducedMotion.matches ? 1 : 0.79)
       .arcDashGap(reducedMotion.matches ? 0 : 0.21)
       .arcDashInitialGap((arc) => arc.offset)
       .arcDashAnimateTime(reducedMotion.matches ? 0 : 3600);
-    map.globeMaterial().color.set("#a1bbd9");
+    const renderer = map.renderer();
+    const image = new Image();
+    // Use HD only if the GPU can actually display it; retain the proven SD asset.
+    let loaded = false;
+    if (renderer.capabilities.maxTextureSize >= 5400) {
+      try {
+        image.src = "assets/earth-hd.jpg";
+        await image.decode();
+        loaded = image.naturalWidth >= 4096 && image.naturalWidth === image.naturalHeight * 2;
+      } catch { /* Optional HD asset not available. */ }
+    }
+    if (!loaded) {
+      image.src = "assets/earth.png";
+      await image.decode();
+    }
+    map.onGlobeReady(() => {
+      const texture = map.globeMaterial().map;
+      if (texture) {
+        texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        texture.needsUpdate = true;
+      }
+    });
+    map.globeMaterial().color.set("#dbe7f3");
+    map.globeImageUrl(image.src);
     map.controls().enablePan = false;
     const resize = () => {
       const { clientWidth, clientHeight } = host;
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      if (renderer.getPixelRatio() !== pixelRatio) {
+        renderer.setPixelRatio(pixelRatio);
+        map.postProcessingComposer().setPixelRatio(pixelRatio);
+      }
       map.width(clientWidth).height(clientHeight);
     };
     new ResizeObserver(resize).observe(host);
@@ -83,7 +134,9 @@ function renderGlobe() {
     markers.push({ ...destination, color, altitude: 0.014,
       radius: destination.code === selected ? 0.39 : 0.21 });
     return { startLat: origin.lat, startLng: origin.lng, endLat: destination.lat,
-      endLng: destination.lng, color, offset: reducedMotion.matches ? 0 : (index % 13) / 13 };
+      endLng: destination.lng, color: destination.code === selected ? ["#f0fcff", color] : color,
+      stroke: destination.code === selected ? 0.44 : 0.20,
+      offset: reducedMotion.matches ? 0 : (index % 13) / 13 };
   });
   globe.pointsData(markers).arcsData(arcs);
 }
@@ -153,9 +206,9 @@ function selectOrigin(code, updateUrl = true) {
   byId("origin-name").textContent = [origin.city && origin.name, regions.of(origin.country)]
     .filter(Boolean).join(" · ");
   if (updateUrl) {
-    const url = new URL(location.href);
+    const url = withoutTracking(location.href);
     url.searchParams.set("airport", code);
-    history.replaceState(null, "", url);
+    history.replaceState(history.state, "", url);
   }
   byId("status").textContent = "";
   byId("destinations").scrollTop = 0;
@@ -213,8 +266,7 @@ function setupControls() {
   });
   byId("recenter").addEventListener("click", () => viewAirport(origin));
   byId("share").addEventListener("click", async () => {
-    const url = new URL(location.href);
-    url.searchParams.set("airport", origin.code);
+    const url = shareAirportUrl(origin.code);
     try {
       await navigator.clipboard.writeText(url.href);
       byId("status").textContent = "Airport link copied.";
@@ -251,6 +303,7 @@ function showFreshness(metadata) {
 }
 
 async function start() {
+  cleanCurrentUrl();
   try {
     const [airportData, routeData, metadata] = await Promise.all(
       ["airports", "routes", "metadata"].map(readData),
@@ -265,6 +318,8 @@ async function start() {
     const code = Object.hasOwn(airports, requested) ? requested :
       Object.hasOwn(airports, "HEL") ? "HEL" : Object.keys(routes)[0];
     showFreshness(metadata);
+    byId("network-summary").textContent = `${format.format(metadata.connectedAirportCount)} airports · ${format.format(metadata.routeCount)} routes`;
+    byId("network-summary").hidden = false;
     selectOrigin(code, Boolean(requested));
     setupControls();
     await setupGlobe();

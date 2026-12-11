@@ -13,10 +13,13 @@
 </head>
 <body>
   <header class="masthead">
-    <div class="brand"><img src="assets/favicon.svg" alt="" width="42" height="42">
-      <div><h1>Hubiverse</h1><p>Every airport is the center of its own universe.</p></div>
+    <div class="brand"><img src="assets/favicon.svg" alt="" width="58" height="58">
+      <div><h1><span class="brand-word">hub</span>iverse</h1><p>Every airport is the center of its own universe.</p></div>
     </div>
-    <button id="share" type="button" disabled>Copy airport link <span aria-hidden="true">↗</span></button>
+    <div class="header-actions">
+      <span class="network-summary" id="network-summary" hidden></span>
+      <button id="share" type="button" disabled>Copy airport link <span aria-hidden="true">↗</span></button>
+    </div>
   </header>
   <main>
     <form id="search-form" role="search">
@@ -37,11 +40,14 @@
         </header>
         <p id="map-status" role="status" hidden></p>
         <div class="map-footer">
+          <div>
+          <p class="map-hint">Drag to rotate · Scroll or pinch to zoom</p>
           <ul class="legend" aria-label="Route distance key">
             <li><i class="short"></i>Under 1,500 km</li>
             <li><i class="medium"></i>1,500–4,999 km</li>
             <li><i class="long"></i>5,000+ km</li>
           </ul>
+          </div>
           <button id="recenter" type="button" disabled aria-label="Recenter on departure airport" title="Recenter on departure airport">◎</button>
         </div>
       </section>
@@ -74,7 +80,7 @@
       <p>Last successful refresh <time id="refresh">—</time></p>
       <p id="freshness-warning" role="status" hidden></p>
     </div>
-    <p>Flight data adapted from WhatFliesWhere <a href="https://whatflieswhere.com/data/routes">routes</a> and <a href="https://whatflieswhere.com/data">airports</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Earth imagery <a href="https://svs.gsfc.nasa.gov/2915/">NASA Blue Marble</a></p>
+    <p>Flight data adapted from WhatFliesWhere <a href="https://whatflieswhere.com/data/routes">routes</a> and <a href="https://whatflieswhere.com/data">airports</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Earth imagery <a href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/">NASA Earth Observatory / Blue Marble</a> · <a href="https://svs.gsfc.nasa.gov/2915/">NASA SVS fallback</a></p>
     <p>Routes represent published nonstop airport connectivity, including current, upcoming and seasonal services. Availability on specific dates is not guaranteed. Visualized connections are geographical routes, not actual aircraft trajectories.</p>
   </footer>
 </body>
