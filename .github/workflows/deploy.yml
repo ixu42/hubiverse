@@ -1,0 +1,62 @@
+name: Refresh and Deploy Hubiverse
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: Allow a missing published snapshot on the first deployment
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Test ingestion
+        run: python -m unittest discover -s tests -v
+      - name: Acquire and validate live data
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          test -n "$PAGES_URL"
+          options=(--previous-url "${PAGES_URL%/}/data/metadata.json")
+          if [[ "$BOOTSTRAP" == true ]]; then options+=(--bootstrap); fi
+          python scripts/update_data.py "${options[@]}"
+      - name: Package globe imagery and renderer
+        run: bash scripts/fetch_assets.sh
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

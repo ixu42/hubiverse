@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d16">
+  <meta name="description" content="Explore published nonstop flights from airports around the world.">
+  <title>Hubiverse — Nonstop Flight Explorer</title>
+  <link rel="icon" href="assets/favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="assets/globe.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><img src="assets/favicon.svg" alt="" width="42" height="42">
+      <div><h1>Hubiverse</h1><p>Every airport is the center of its own universe.</p></div>
+    </div>
+    <button id="share" type="button" disabled>Copy airport link <span aria-hidden="true">↗</span></button>
+  </header>
+  <main>
+    <form id="search-form" role="search">
+      <label for="airport">Departure airport</label>
+      <div class="search-row">
+        <input id="airport" list="suggestions" placeholder="Search airport, city or IATA code" autocomplete="off" disabled>
+        <datalist id="suggestions"></datalist>
+        <button id="go" type="submit" disabled>Explore <span aria-hidden="true">→</span></button>
+      </div>
+    </form>
+    <p id="status" role="status">Loading flight network…</p>
+    <div class="dashboard">
+      <section class="map" aria-label="Flight route globe">
+        <div id="globe"></div>
+        <header class="map-header">
+          <span id="origin-code" class="code">—</span>
+          <div><h2 id="origin-city">Departure airport</h2><p id="origin-name"></p></div>
+        </header>
+        <p id="map-status" role="status" hidden></p>
+        <div class="map-footer">
+          <ul class="legend" aria-label="Route distance key">
+            <li><i class="short"></i>Under 1,500 km</li>
+            <li><i class="medium"></i>1,500–4,999 km</li>
+            <li><i class="long"></i>5,000+ km</li>
+          </ul>
+          <button id="recenter" type="button" disabled aria-label="Recenter on departure airport" title="Recenter on departure airport">◎</button>
+        </div>
+      </section>
+      <aside class="panel" aria-labelledby="destinations-title">
+        <header class="sidebar-head"><h2 id="destinations-title">Destinations</h2><span id="visible-count" aria-live="polite">—</span></header>
+        <div class="metrics">
+          <div><span>Visible routes</span><strong id="route-count">—</strong></div>
+          <div><span>Longest visible</span><strong id="longest">—</strong></div>
+        </div>
+        <fieldset id="filters" disabled>
+          <legend>Flight distance</legend>
+          <label for="minimum">Minimum <output id="minimum-value" for="minimum">0 km</output></label>
+          <input id="minimum" type="range" min="0" max="20040" value="0">
+          <label for="maximum">Maximum <output id="maximum-value" for="maximum">20,040 km</output></label>
+          <input id="maximum" type="range" min="0" max="20040" value="20040">
+        </fieldset>
+        <section id="detail" aria-label="Selected destination" hidden>
+          <div class="detail-heading"><h3 id="detail-title"></h3><button id="close-detail" aria-label="Close destination" type="button">×</button></div>
+          <p id="detail-meta"></p>
+          <button id="depart" type="button">Explore from this airport →</button>
+        </section>
+        <p id="empty" hidden>No published routes match this distance range.</p>
+        <ul id="destinations"></ul>
+      </aside>
+    </div>
+  </main>
+  <footer>
+    <div class="freshness">
+      <p>Source snapshot <time id="snapshot">—</time></p>
+      <p>Last successful refresh <time id="refresh">—</time></p>
+      <p id="freshness-warning" role="status" hidden></p>
+    </div>
+    <p>Flight data adapted from WhatFliesWhere <a href="https://whatflieswhere.com/data/routes">routes</a> and <a href="https://whatflieswhere.com/data">airports</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · Earth imagery <a href="https://svs.gsfc.nasa.gov/2915/">NASA Blue Marble</a></p>
+    <p>Routes represent published nonstop airport connectivity, including current, upcoming and seasonal services. Availability on specific dates is not guaranteed. Visualized connections are geographical routes, not actual aircraft trajectories.</p>
+  </footer>
+</body>
+</html>
