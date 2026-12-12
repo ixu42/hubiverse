@@ -10,7 +10,7 @@ const normalize = (text) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "")
 const category = (distance) => distance < 1500 ? "short" : distance < 5000 ? "medium" : "long";
 const airportLabel = (airport) => `${airport.code} — ${airport.city ? airport.city + " · " : ""}${airport.name}`;
 
-let airports, routes, catalog, origin, selected, globe;
+let airports, routes, catalog, searchByCode, origin, selected, globe;
 let visible = [];
 
 // Remove marketing attribution without reloading or losing the selected airport.
@@ -171,14 +171,46 @@ function renderNetwork() {
   if (!visible.some(({ destination }) => destination.code === selected)) selected = undefined;
   byId("minimum-value").value = kilometers(minimum);
   byId("maximum-value").value = kilometers(maximum);
-  byId("visible-count").textContent = `${visible.length} / ${outbound.length}`;
   byId("route-count").textContent = format.format(visible.length);
   byId("longest").textContent = visible.length ? kilometers(visible.at(-1).distance) : "—";
-  byId("empty").hidden = visible.length > 0;
-  byId("empty").textContent = outbound.length ? "No published routes match this distance range." :
-    "This airport has no published departures in the current snapshot.";
+  renderDestinations();
+  renderDetail();
+  renderGlobe();
+}
 
-  const items = visible.map(({ destination, distance }) => {
+// Search and ordering apply to the list only. The globe and metrics use the distance range.
+function renderDestinations() {
+  const term = normalize(byId("destination-search").value);
+  const order = byId("destination-sort").value;
+  const total = routes[origin.code]?.length ?? 0;
+  let results = visible.filter(({ destination }) => {
+    if (!term) return true;
+    const { code, city, name, country } = destination;
+    return [code, city, name, regions.of(country), ...(cityAliases[code] ?? [])]
+      .some(field => normalize(field).includes(term));
+  });
+  let similar = false;
+  if (shouldSuggest(term, results)) {
+    const candidates = visible.map(({ destination }) => searchByCode.get(destination.code));
+    const suggestions = new Set(similarAirports(term, candidates));
+    results = visible.filter(({ destination }) => suggestions.has(destination));
+    similar = results.length > 0;
+  }
+  if (order === "farthest") {
+    results.sort((a, b) => b.distance - a.distance);
+  } else if (order === "city") {
+    const label = ({ destination }) => destination.city || destination.name;
+    results.sort((a, b) => label(a).localeCompare(label(b), "en", { sensitivity: "base" }));
+  }
+
+  byId("visible-count").textContent = similar ? `${results.length} similar` : term ? `${results.length} of ${visible.length} shown` :
+    `${visible.length} / ${total}`;
+  byId("empty").hidden = results.length > 0;
+  byId("empty").textContent = !total ? "This airport has no published departures in the current snapshot." :
+    !visible.length ? "No published routes match this distance range." :
+    "No matching destinations in this distance range. Try a city, country, airport name or code.";
+
+  const items = results.map(({ destination, distance }) => {
     const item = document.createElement("li");
     const button = element("button", "", "destination");
     button.type = "button";
@@ -193,8 +225,7 @@ function renderNetwork() {
     return item;
   });
   byId("destinations").replaceChildren(...items);
-  renderDetail();
-  renderGlobe();
+  byId("destinations").scrollTop = 0;
 }
 
 const recentKey = "hubiverse.recentAirports";
@@ -239,7 +270,7 @@ function selectOrigin(code, updateUrl = true) {
     history.replaceState(history.state, "", url);
   }
   byId("status").textContent = "";
-  byId("destinations").scrollTop = 0;
+  byId("destination-search").value = "";
   renderNetwork();
   viewAirport(origin);
 }
@@ -278,15 +309,22 @@ function findAirports(query) {
     if (rank >= 0) ranks[rank].push(airport);
   }
   const matches = ranks.flat().slice(0, 25);
-  // Never guess a short code or displace a direct match.
-  if (matches.length || term.length < 5) return { matches };
+  if (!shouldSuggest(term, matches)) return { matches };
+  return { matches: similarAirports(term, catalog).slice(0, 25), similar: true };
+}
 
+// Never guess a short code or displace a direct match.
+function shouldSuggest(term, matches) {
+  return term.length >= 5 && matches.length === 0;
+}
+
+function similarAirports(term, candidates) {
   const cities = [], names = [];
-  for (const { airport, cityTerms, nameTerms } of catalog) {
+  for (const { airport, cityTerms, nameTerms } of candidates) {
     if (cityTerms.some(word => withinOneEdit(term, word))) cities.push(airport);
     else if (nameTerms.some(word => withinOneEdit(term, word))) names.push(airport);
   }
-  return { matches: cities.concat(names).slice(0, 25), similar: true };
+  return cities.concat(names);
 }
 
 function searchEntry(airport) {
@@ -447,6 +485,16 @@ function setupAirportSearch(input) {
 function setupControls() {
   const input = byId("airport");
   setupAirportSearch(input);
+  const search = byId("destination-search");
+  search.addEventListener("input", renderDestinations);
+  search.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      search.value = "";
+      renderDestinations();
+    }
+  });
+  byId("destination-sort").addEventListener("change", renderDestinations);
   for (const id of ["minimum", "maximum"]) {
     byId(id).addEventListener("input", () => {
       const minimum = byId("minimum");
@@ -478,7 +526,7 @@ function setupControls() {
         Object.assign(document.createElement("a"), { href: url.href, textContent: url.href }));
     }
   });
-  for (const id of ["airport", "go", "filters", "share"]) byId(id).disabled = false;
+  for (const id of ["airport", "go", "filters", "share", "destination-search", "destination-sort"]) byId(id).disabled = false;
 }
 
 function showFreshness(metadata) {
@@ -518,6 +566,7 @@ async function start() {
     // Stable ordering within each search rank favors the busiest hubs.
     const outboundCount = airport => routes[airport.code]?.length ?? 0;
     catalog = Object.values(airports).sort((a, b) => outboundCount(b) - outboundCount(a)).map(searchEntry);
+    searchByCode = new Map(catalog.map(entry => [entry.airport.code, entry]));
     const requested = new URLSearchParams(location.search).get("airport")?.toUpperCase();
     const code = Object.hasOwn(airports, requested) ? requested :
       Object.hasOwn(airports, "HEL") ? "HEL" : Object.keys(routes)[0];

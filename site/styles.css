@@ -260,3 +260,24 @@ body > footer { border-top: 1px solid #25364a; margin-top: 1.1rem; padding-top: 
 @media (max-width: 520px), (hover: none) {
   #airport-hints { display: none; }
 }
+
+.destination-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+  margin: 0 1.1rem .75rem;
+}
+.destination-tools input, .destination-tools select {
+  min-width: 0;
+  padding: .55rem .6rem;
+  color: inherit;
+  background: #111d2c;
+  border: 1px solid #30455b;
+  border-radius: 9px;
+  font: inherit;
+  font-size: .82rem;
+}
+.destination-tools input::placeholder { color: #8d9eb2; }
+.destination-tools select { cursor: pointer; }
+.panel { overflow-y: auto; }
+#destinations:not(:empty) { min-height: 5rem; }

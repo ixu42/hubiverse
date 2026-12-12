@@ -78,6 +78,15 @@
           <p id="detail-meta"></p>
           <button id="depart" type="button">Explore from this airport →</button>
         </section>
+        <div class="destination-tools">
+          <input id="destination-search" type="search" aria-label="Filter destinations" aria-controls="destinations"
+            placeholder="Filter destinations" autocomplete="off" disabled>
+          <select id="destination-sort" aria-label="Sort destinations" aria-controls="destinations" disabled>
+            <option value="nearest">Nearest first</option>
+            <option value="farthest">Farthest first</option>
+            <option value="city">City A–Z</option>
+          </select>
+        </div>
         <p id="empty" hidden>No published routes match this distance range.</p>
         <ul id="destinations"></ul>
       </aside>
