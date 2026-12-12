@@ -51,6 +51,31 @@ function viewAirport(airport, altitude = 2.25) {
   globe?.pointOfView({ lat: airport.lat, lng: airport.lng, altitude }, reducedMotion.matches ? 0 : 850);
 }
 
+function airportMarker(point) {
+  const marker = element("span", "", "airport-marker");
+  marker.style.setProperty("--marker-color", point.color);
+  marker.classList.toggle("departure", point.distance == null);
+  marker.classList.toggle("selected", point.code === selected);
+  marker.setAttribute("aria-hidden", "true");
+  point.marker = marker;
+  return marker;
+}
+
+function airportTooltip(point) {
+  const card = element("div", "", "airport-tooltip");
+  const heading = element("div", "", "tooltip-heading");
+  heading.append(element("strong", point.code), point.city || point.name);
+  card.append(heading);
+  if (point.city) card.append(element("small", point.name));
+  if (point.distance == null) {
+    card.append(element("div", "Current departure", "tooltip-action"));
+  } else {
+    card.append(element("div", `${kilometers(point.distance)} from ${origin.code}`, "tooltip-distance"),
+      element("div", "Click to explore from here →", "tooltip-action"));
+  }
+  return card;
+}
+
 async function setupGlobe() {
   const host = byId("globe");
   const status = byId("map-status");
@@ -65,13 +90,27 @@ async function setupGlobe() {
       .atmosphereColor("#609aff")
       .atmosphereAltitude(0.085)
       .globeCurvatureResolution(2)
-      .pointColor("color")
-      .pointAltitude("altitude")
-      .pointRadius("radius")
+      // Keep native globe hit testing. The projected dots never capture gestures.
+      .pointColor(() => "rgba(0,0,0,0.001)")
+      .pointAltitude(0.002)
+      .pointRadius(0.55)
       .pointsTransitionDuration(0)
-      .pointLabel((point) => element("span", `${point.code} · ${point.city || point.name}`))
+      .htmlAltitude(0.002)
+      .htmlTransitionDuration(0)
+      .htmlElement(airportMarker)
+      .pointLabel(airportTooltip)
+      .onPointHover((point, previous) => {
+        previous?.marker?.classList.remove("hovered");
+        point?.marker?.classList.add("hovered");
+      })
+      .onZoom(({ altitude }) => {
+        const zoom = altitude < 0.6 ? "near" : altitude < 1.4 ? "mid" : "far";
+        if (host.dataset.zoom === zoom) return;
+        host.dataset.zoom = zoom;
+        map.pointRadius(zoom === "near" ? 0.18 : zoom === "mid" ? 0.35 : 0.55);
+      })
       .onPointClick((point) => {
-        if (point.code !== origin.code) inspect(point.code);
+        if (point.code !== origin.code) selectOrigin(point.code, true, map.pointOfView().altitude);
       })
       .arcColor("color")
       .arcStroke("stroke")
@@ -140,17 +179,16 @@ async function setupGlobe() {
 
 function renderGlobe() {
   if (!globe) return;
-  const markers = [{ ...origin, color: "#ffffff", altitude: 0.028, radius: 0.32 }];
+  const markers = [{ ...origin, color: colors.short }];
   const arcs = visible.map(({ destination, distance }, index) => {
     const color = colors[category(distance)];
-    markers.push({ ...destination, color, altitude: 0.014,
-      radius: destination.code === selected ? 0.39 : 0.21 });
+    markers.push({ ...destination, distance, color });
     return { startLat: origin.lat, startLng: origin.lng, endLat: destination.lat,
       endLng: destination.lng, color: destination.code === selected ? ["#f0fcff", color] : color,
       stroke: destination.code === selected ? 0.44 : 0.20,
       offset: reducedMotion.matches ? 0 : (index % 13) / 13 };
   });
-  globe.pointsData(markers).arcsData(arcs);
+  globe.pointsData(markers).htmlElementsData(markers).arcsData(arcs);
 }
 
 function renderDetail() {
@@ -264,7 +302,7 @@ function rememberAirport(code) {
   }
 }
 
-function selectOrigin(code, updateUrl = true) {
+function selectOrigin(code, updateUrl = true, altitude) {
   origin = airports[code];
   if (updateUrl) rememberAirport(code);
   byId("airport-clear").hidden = false;
@@ -284,7 +322,7 @@ function selectOrigin(code, updateUrl = true) {
   byId("status").textContent = "";
   byId("destination-search").value = "";
   renderNetwork();
-  viewAirport(origin);
+  viewAirport(origin, altitude);
 }
 
 // Key aliases by IATA so they never expand to unrelated cities with the same name.

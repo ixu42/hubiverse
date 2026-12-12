@@ -282,3 +282,52 @@ body > footer { border-top: 1px solid #25364a; margin-top: 1.1rem; padding-top: 
 .destination-tools select { cursor: pointer; }
 .panel { overflow-y: auto; }
 #destinations:not(:empty) { min-height: 5rem; }
+
+#globe { isolation: isolate; --dot-size: 4px; }
+#globe[data-zoom="mid"] { --dot-size: 6px; }
+#globe[data-zoom="near"] { --dot-size: 8px; }
+.airport-marker {
+  pointer-events: none;
+  width: var(--dot-size);
+  height: var(--dot-size);
+  color: var(--marker-color);
+}
+.airport-marker::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1px #04102199, 0 0 var(--dot-size) currentColor;
+}
+.airport-marker.departure::before {
+  background: white;
+  box-shadow: 0 0 0 1px var(--cyan), 0 0 7px 2px var(--cyan);
+  transform: scale(1.35);
+}
+.airport-marker.selected::before, .airport-marker.hovered::before {
+  transform: scale(1.35);
+  outline: 1px solid white;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .airport-marker::before { transition: transform .14s ease; }
+}
+#globe .float-tooltip-kap {
+  z-index: 1000;
+  background: #0c1523f5;
+  border: 1px solid #33465b;
+  border-radius: 10px;
+  padding: .7rem .85rem;
+  color: #e8f1fa;
+  font: .82rem/1.4 system-ui, sans-serif;
+  box-shadow: 0 8px 24px #0005;
+  overflow-wrap: anywhere;
+}
+.airport-tooltip { max-width: 15rem; }
+.tooltip-heading { font-weight: 650; font-size: .92rem; }
+.tooltip-heading strong { color: var(--cyan); letter-spacing: .06em; margin-right: .55rem; }
+.airport-tooltip small { color: #b6c6d9; font-size: .75rem; }
+.tooltip-distance { margin-top: .55rem; padding-top: .45rem; border-top: 1px solid var(--line); }
+.tooltip-action { color: var(--cyan); font-size: .74rem; margin-top: .2rem; }
