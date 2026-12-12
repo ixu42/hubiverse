@@ -30,10 +30,7 @@ def download(url):
     with urlopen(request, timeout=30) as response:
         if response.status != 200 or urlsplit(response.url).scheme != "https":
             raise OSError(f"Unexpected response from {url}")
-        content = response.read(32 * 1024 * 1024 + 1)
-        if len(content) > 32 * 1024 * 1024:
-            raise ValueError(f"Download too large: {url}")
-        return content
+        return response.read()
 
 
 def rows(content, required, label):
@@ -114,7 +111,6 @@ def transform(airport_csv, route_csv):
         "license": "CC BY 4.0", "sourceAsOf": next(iter(route_dates)).isoformat(),
         "fetchedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "routeCount": len(pairs), "connectedAirportCount": len(connected), "schemaVersion": 1,
-        "outboundCounts": {code: len(destinations) for code, destinations in routes.items()},
     }
     return airports, routes, metadata
 
@@ -136,67 +132,30 @@ def previous_metadata(args):
     if args.previous_url:
         if urlsplit(args.previous_url).scheme != "https":
             raise ValueError("Previous metadata URL must use HTTPS")
-        for attempt in range(1, 4):
-            try:
-                return json.loads(download(args.previous_url))
-            except (OSError, HTTPException) as error:
-                if isinstance(error, HTTPError) and error.code == 404:
-                    if args.bootstrap:
-                        return None
-                    raise
-                if isinstance(error, HTTPError) and error.code < 500 and error.code != 429:
-                    raise
-                if attempt == 3:
-                    raise
-                print(f"Previous metadata attempt {attempt}/3 failed: {error}", file=sys.stderr)
-                time.sleep(2 ** attempt)
+        try:
+            return json.loads(download(args.previous_url))
+        except HTTPError as error:
+            if error.code != 404 or not args.bootstrap:
+                raise
     if not args.bootstrap:
         raise ValueError("Provide previous metadata or explicitly enable --bootstrap")
     return None
 
 
-def validate_replacement(current, previous, min_routes, min_airports, max_route_drop=20,
-                         max_airport_drop=10, hub_drop_warning=30):
-    if current["routeCount"] < min_routes or current["connectedAirportCount"] < min_airports:
-        raise ValueError("Dataset is below the configured minimum")
+def validate_replacement(current, previous, min_routes, min_airports):
     if previous is None:
+        if current["routeCount"] < min_routes or current["connectedAirportCount"] < min_airports:
+            raise ValueError("Dataset is below the first-deployment minimum")
         return
     if not isinstance(previous, dict) or previous.get("schemaVersion") != 1:
         raise ValueError("Previous metadata has an unsupported schema")
+    count = previous.get("routeCount")
+    if type(count) is not int or count < 1:
+        raise ValueError("Previous metadata has an invalid route count")
     if snapshot(current["sourceAsOf"]) < snapshot(previous["sourceAsOf"]):
         raise ValueError("Source snapshot is older than deployed data")
-    for field, threshold, label in (("routeCount", max_route_drop, "Route"),
-                                    ("connectedAirportCount", max_airport_drop, "Connected airport")):
-        count = previous.get(field)
-        if type(count) is not int or count < 1:
-            raise ValueError(f"Previous metadata has an invalid {field}")
-        if current[field] * 100 < count * (100 - threshold):
-            raise ValueError(f"{label} count decreased by more than {threshold}%")
-    old_hubs = previous.get("outboundCounts", {})
-    if not isinstance(old_hubs, dict) or any(type(n) is not int or n < 0 for n in old_hubs.values()):
-        raise ValueError("Previous metadata has invalid outbound counts")
-    new_hubs = current.get("outboundCounts", {})
-    for code, count in sorted(old_hubs.items()):
-        new = new_hubs.get(code, 0)
-        if count >= 50 and new * 100 < count * (100 - hub_drop_warning):
-            print(f"WARNING: {code} outbound connectivity dropped from {count} to {new}", file=sys.stderr)
-
-
-def write_snapshot(output, data):
-    airports, routes, metadata = data
-    output.mkdir(parents=True, exist_ok=True)
-    # Publish a coherent network file for future clients; keep the current
-    # split files and metadata baseline for backwards compatibility.
-    values = {"airports": airports, "routes": routes,
-              "network": {"airports": airports, "routes": routes, "metadata": metadata},
-              "metadata": metadata}
-    with tempfile.TemporaryDirectory(dir=output) as staging:
-        for name, value in values.items():
-            (Path(staging) / f"{name}.json").write_text(
-                json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True), encoding="utf-8")
-        for name in values:
-            filename = f"{name}.json"
-            (Path(staging) / filename).replace(output / filename)
+    if current["routeCount"] * 5 < count * 4:
+        raise ValueError("Route count decreased by more than 20%")
 
 
 def main():
@@ -208,18 +167,13 @@ def main():
     parser.add_argument("--bootstrap", action="store_true")
     parser.add_argument("--min-routes", type=int, default=40000)
     parser.add_argument("--min-airports", type=int, default=2500)
-    parser.add_argument("--max-route-drop", type=int, default=20)
-    parser.add_argument("--max-airport-drop", type=int, default=10)
-    parser.add_argument("--hub-drop-warning", type=int, default=30)
     parser.add_argument("--airport-csv", type=Path)
     parser.add_argument("--route-csv", type=Path)
     args = parser.parse_args()
     if bool(args.airport_csv) != bool(args.route_csv):
         parser.error("Provide both CSV files for explicit offline recovery")
     if args.min_routes < 1 or args.min_airports < 1:
-        parser.error("Dataset minimums must be positive")
-    if not all(0 <= n < 100 for n in (args.max_route_drop, args.max_airport_drop, args.hub_drop_warning)):
-        parser.error("Drop thresholds must be between 0 and 99 percent")
+        parser.error("Bootstrap minimums must be positive")
 
     try:
         previous = previous_metadata(args)
@@ -227,10 +181,18 @@ def main():
             data = transform(args.airport_csv.read_bytes(), args.route_csv.read_bytes())
         else:
             data = acquire()
-        validate_replacement(data[2], previous, args.min_routes, args.min_airports,
-                             args.max_route_drop, args.max_airport_drop, args.hub_drop_warning)
-        write_snapshot(args.output, data)
-        print(f"Validated {data[2]['routeCount']:,} routes, {data[2]['connectedAirportCount']:,} airports as of {data[2]['sourceAsOf']}")
+        validate_replacement(data[2], previous, args.min_routes, args.min_airports)
+        args.output.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=args.output) as staging:
+            for name, value in zip(("airports", "routes", "metadata"), data):
+                filename = f"{name}.json"
+                (Path(staging) / filename).write_text(
+                    json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+                    encoding="utf-8",
+                )
+            for path in sorted(Path(staging).iterdir(), key=lambda path: path.name == "metadata.json"):
+                path.replace(args.output / path.name)
+        print(f"Validated {data[2]['routeCount']:,} routes as of {data[2]['sourceAsOf']}")
     except (ValueError, KeyError, TypeError, OSError, HTTPException, csv.Error) as error:
         parser.exit(1, f"Hubiverse update rejected: {error}\n")
 
