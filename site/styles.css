@@ -55,6 +55,7 @@ form label, fieldset legend { display: block; font-size: .78rem; font-weight: 70
     #070d18;
 }
 #globe { position: absolute; inset: 0; }
+#globe[aria-busy="true"], #globe[data-failed] { visibility: hidden; }
 .map-header, .map-footer { position: absolute; left: 1rem; right: 1rem; pointer-events: none; }
 .map-header { top: 1rem; display: flex; gap: .7rem; align-items: center; text-shadow: 0 2px 6px #000; }
 .map-header h2 { font-size: 1.2rem; }

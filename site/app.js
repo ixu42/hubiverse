@@ -53,6 +53,9 @@ function viewAirport(airport, altitude = 2.25) {
 
 async function setupGlobe() {
   const host = byId("globe");
+  const status = byId("map-status");
+  status.textContent = "Loading Earth…";
+  status.hidden = false;
   try {
     const map = new window.Globe(host, {
       animateIn: !reducedMotion.matches,
@@ -94,13 +97,21 @@ async function setupGlobe() {
       image.src = "assets/earth.png";
       await image.decode();
     }
-    map.onGlobeReady(() => {
+    // Globe readiness can precede the asynchronous texture load. Reveal only
+    // after the renderer has drawn a frame with the Earth material populated.
+    const scene = map.scene();
+    const afterRender = scene.onAfterRender;
+    scene.onAfterRender = function (...args) {
+      afterRender.apply(this, args);
       const texture = map.globeMaterial().map;
-      if (texture) {
-        texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-        texture.needsUpdate = true;
-      }
-    });
+      if (!texture) return;
+      scene.onAfterRender = afterRender;
+      texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      texture.needsUpdate = true;
+      status.hidden = true;
+      host.setAttribute("aria-busy", "false");
+      byId("recenter").disabled = false;
+    };
     map.globeMaterial().color.set("#dbe7f3");
     map.globeImageUrl(image.src);
     map.controls().enablePan = false;
@@ -116,13 +127,14 @@ async function setupGlobe() {
     new ResizeObserver(resize).observe(host);
     resize();
     globe = map;
-    byId("recenter").disabled = false;
     viewAirport(origin);
     renderGlobe();
   } catch (error) {
     console.error(error);
-    byId("map-status").textContent = "The 3D globe is unavailable. You can still explore routes in the destination list.";
-    byId("map-status").hidden = false;
+    host.dataset.failed = "";
+    host.setAttribute("aria-busy", "false");
+    status.textContent = "The 3D globe is unavailable. You can still explore routes in the destination list.";
+    status.hidden = false;
   }
 }
 
