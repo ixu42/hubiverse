@@ -1,6 +1,9 @@
 from argparse import Namespace
 from pathlib import Path
 import tempfile
+import json
+from contextlib import redirect_stderr
+import io
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -24,6 +27,7 @@ class DataTests(unittest.TestCase):
         self.assertEqual(metadata["routeCount"], 1)
         self.assertEqual(metadata["connectedAirportCount"], 2)
         self.assertEqual(metadata["sourceAsOf"], "2025-01-03")
+        self.assertEqual(metadata["outboundCounts"], {"HEL": 1})
 
     def test_reverse_direction_requires_own_record(self):
         reverse = b"ARN,HEL,59.6519,17.9186,60.3172,24.9633,399.1,2025-01-03\n"
@@ -65,17 +69,18 @@ class DataTests(unittest.TestCase):
         self.assertEqual(download.call_count, 3)
 
     def test_replacement_gates(self):
-        previous = {"sourceAsOf": "2025-01-03", "routeCount": 100, "schemaVersion": 1}
-        candidate = {**previous, "routeCount": 80, "connectedAirportCount": 12}
-        data.validate_replacement(candidate, previous, 80, 12)
-        for changed in ({"routeCount": 79}, {"sourceAsOf": "2025-01-02"}):
+        previous = {"sourceAsOf": "2025-01-03", "routeCount": 100, "connectedAirportCount": 100, "schemaVersion": 1}
+        candidate = {**previous, "routeCount": 80, "connectedAirportCount": 90}
+        data.validate_replacement(candidate, previous, 80, 90)
+        for changed in ({"routeCount": 79}, {"connectedAirportCount": 89}, {"sourceAsOf": "2025-01-02"}):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
-                data.validate_replacement({**candidate, **changed}, previous, 80, 12)
+                data.validate_replacement({**candidate, **changed}, previous, 1, 1)
         with self.assertRaises(ValueError):
             data.validate_replacement(candidate, None, 81, 12)
 
+    @patch.object(data.time, "sleep")
     @patch.object(data, "download")
-    def test_only_explicit_bootstrap_accepts_published_404(self, download):
+    def test_only_explicit_bootstrap_accepts_published_404(self, download, sleep):
         args = Namespace(previous_url="https://example.com/data/metadata.json",
                          previous_metadata=None, bootstrap=False)
         download.side_effect = HTTPError(args.previous_url, 404, "missing", None, None)
@@ -86,6 +91,7 @@ class DataTests(unittest.TestCase):
         download.side_effect = HTTPError(args.previous_url, 503, "unavailable", None, None)
         with self.assertRaises(HTTPError):
             data.previous_metadata(args)
+        self.assertEqual(download.call_count, 5)
 
     def test_rejected_ingestion_preserves_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -100,3 +106,50 @@ class DataTests(unittest.TestCase):
             self.assertEqual(result.exception.code, 1)
             self.assertEqual(marker.read_text(encoding="utf-8"), "existing")
             self.assertEqual(list(output.iterdir()), [marker])
+
+    def test_minimums_apply_after_bootstrap(self):
+        current = {"schemaVersion": 1, "routeCount": 79, "connectedAirportCount": 90, "sourceAsOf": "2025-01-03"}
+        previous = {**current, "routeCount": 80}
+        with self.assertRaisesRegex(ValueError, "configured minimum"):
+            data.validate_replacement(current, previous, 80, 80)
+        with self.assertRaisesRegex(ValueError, "configured minimum"):
+            data.validate_replacement(current, previous, 70, 91)
+
+    def test_configurable_airport_drop(self):
+        previous = {"schemaVersion": 1, "routeCount": 100, "connectedAirportCount": 100, "sourceAsOf": "2025-01-03"}
+        current = {**previous, "connectedAirportCount": 85}
+        with self.assertRaisesRegex(ValueError, "Connected airport count"):
+            data.validate_replacement(current, previous, 1, 1)
+        data.validate_replacement(current, previous, 1, 1, max_airport_drop=15)
+
+    def test_hub_drop_warns_without_blocking(self):
+        previous = {"schemaVersion": 1, "routeCount": 100, "connectedAirportCount": 100, "sourceAsOf": "2025-01-03", "outboundCounts": {"HEL": 60}}
+        current = {**previous, "outboundCounts": {"HEL": 30}}
+        output = io.StringIO()
+        with redirect_stderr(output):
+            data.validate_replacement(current, previous, 1, 1)
+        self.assertIn("HEL outbound connectivity dropped", output.getvalue())
+
+    def test_network_snapshot_matches_legacy_and_metadata(self):
+        transformed = data.transform(AIRPORTS, ROUTES)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            data.write_snapshot(path, transformed)
+            combined = json.loads((path / "network.json").read_text())
+            for field in ("airports", "routes", "metadata"):
+                self.assertEqual(combined[field], json.loads((path / (field + ".json")).read_text()))
+            self.assertEqual(combined["metadata"]["routeCount"], sum(map(len, combined["routes"].values())))
+
+    @patch.object(data.time, "sleep")
+    @patch.object(data, "download")
+    def test_previous_metadata_retry(self, download, sleep):
+        args = Namespace(previous_url="https://example.com/data/metadata.json", previous_metadata=None, bootstrap=False)
+        download.side_effect = [URLError("temporary"), b'{"schemaVersion":1}']
+        self.assertEqual(data.previous_metadata(args), {"schemaVersion": 1})
+        self.assertEqual(sleep.call_count, 1)
+
+    def test_previous_missing_airport_count_rejected(self):
+        current = {"schemaVersion": 1, "routeCount": 100, "connectedAirportCount": 100, "sourceAsOf": "2025-01-03"}
+        previous = {k: v for k, v in current.items() if k != "connectedAirportCount"}
+        with self.assertRaisesRegex(ValueError, "connectedAirportCount"):
+            data.validate_replacement(current, previous, 1, 1)
