@@ -206,3 +206,57 @@ body > footer { border-top: 1px solid #25364a; margin-top: 1.1rem; padding-top: 
   .legend { padding: .5rem; font-size: .65rem; }
 }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+
+.search-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+#airport-popup {
+  position: absolute;
+  inset: calc(100% + .4rem) 0 auto;
+  z-index: 5;
+  background: #111d2c;
+  border: 1px solid #30455b;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 14px 42px #0008;
+}
+#suggestions { max-height: min(22rem, 42dvh); overflow-y: auto; overscroll-behavior: contain; }
+#suggestions [role="option"] {
+  display: grid;
+  grid-template-columns: 3rem 1fr auto;
+  align-items: center;
+  gap: .75rem;
+  padding: .75rem 1rem;
+  cursor: pointer;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+#suggestions [role="option"] + [role="option"] { border-top: 1px solid var(--line); }
+#suggestions strong { color: var(--cyan); letter-spacing: .06em; font-size: 1rem; }
+#suggestions small { display: block; color: var(--muted); font-size: .8rem; }
+#suggestions [role="option"]:hover { background: #23384e; }
+#suggestions [aria-selected="true"] { background: #193e4c; box-shadow: inset 3px 0 var(--cyan); }
+#airport-empty { color: var(--muted); padding: 1rem; font-size: .9rem; }
+@media (max-width: 520px) {
+  #suggestions [role="option"] { grid-template-columns: 2.6rem 1fr; gap: .15rem .5rem; padding: .65rem .8rem; }
+  #suggestions [role="option"] > small { grid-column: 2; }
+}
+#airport { grid-area: 1 / 1; padding-right: 2.8rem; }
+#airport-clear {
+  grid-area: 1 / 1;
+  place-self: center end;
+  margin-right: .4rem;
+  padding: 0;
+  width: 2rem;
+  height: 2rem;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 1.3rem;
+}
+#airport-clear:hover { color: var(--cyan); background: #23384e; }
+#suggestions mark { color: inherit; background: #33d9d425; font-weight: 700; border-radius: 2px; }
+#airport-recent, #airport-hints { padding: .6rem 1rem; color: var(--muted); font-size: .75rem; }
+#airport-recent { letter-spacing: .075em; text-transform: uppercase; }
+#airport-hints { display: flex; gap: 1.5rem; border-top: 1px solid var(--line); }
+@media (max-width: 520px), (hover: none) {
+  #airport-hints { display: none; }
+}

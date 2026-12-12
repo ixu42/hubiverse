@@ -197,10 +197,38 @@ function renderNetwork() {
   renderGlobe();
 }
 
+const recentKey = "hubiverse.recentAirports";
+let recentCodes = [];
+
+function loadRecentAirports() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(recentKey));
+    if (Array.isArray(saved)) {
+      recentCodes = [...new Set(saved)].filter(code =>
+        typeof code === "string" && Object.hasOwn(airports, code)).slice(0, 5);
+    }
+  } catch {
+    // Search also works with unavailable storage or invalid saved data.
+  }
+}
+
+function rememberAirport(code) {
+  recentCodes = [code, ...recentCodes.filter(item => item !== code)].slice(0, 5);
+  try {
+    localStorage.setItem(recentKey, JSON.stringify(recentCodes));
+  } catch {
+    // Keep the session history in memory.
+  }
+}
+
 function selectOrigin(code, updateUrl = true) {
   origin = airports[code];
+  if (updateUrl) rememberAirport(code);
+  byId("airport-clear").hidden = false;
   selected = undefined;
-  byId("airport").value = airportLabel(origin);
+  const input = byId("airport");
+  input.value = airportLabel(origin);
+  if (document.activeElement === input) input.select();
   byId("origin-code").textContent = code;
   byId("origin-city").textContent = origin.city || origin.name;
   byId("origin-name").textContent = [origin.city && origin.name, regions.of(origin.country)]
@@ -219,31 +247,158 @@ function selectOrigin(code, updateUrl = true) {
 function findAirports(query) {
   const term = normalize(query);
   if (!term) return [];
-  const matches = catalog.filter((airport) => airport.search.includes(term));
-  return matches.sort((a, b) => {
-    const rank = ({ code, city, name }) => normalize(code) === term ? 0 :
-      normalize(city) === term ? 1 : normalize(name) === term ? 2 : 3;
-    return rank(a) - rank(b);
+  const ranks = Array.from({ length: 8 }, () => []);
+  for (const { airport, code, city, name, country } of catalog) {
+    const rank = code === term ? 0 : city === term ? 1 : name === term ? 2 :
+      city.startsWith(term) ? 3 : code.startsWith(term) ? 4 :
+      city.includes(term) ? 5 : name.includes(term) ? 6 : country.includes(term) ? 7 : -1;
+    if (rank >= 0) ranks[rank].push(airport);
+  }
+  return ranks.flat().slice(0, 25);
+}
+
+function highlighted(text, term) {
+  const fragment = document.createDocumentFragment();
+  const label = text.normalize("NFC");
+  const folded = normalize(label);
+  let start = 0;
+  let index = term ? folded.indexOf(term) : -1;
+  while (index >= 0) {
+    fragment.append(label.slice(start, index), element("mark", label.slice(index, index + term.length)));
+    start = index + term.length;
+    index = folded.indexOf(term, start);
+  }
+  fragment.append(label.slice(start));
+  return fragment;
+}
+
+function airportOption(airport, term) {
+  const { code, city, country, name } = airport;
+  const count = routes[code]?.length ?? 0;
+  const option = document.createElement("div");
+  option.id = `airport-${code}`;
+  option.setAttribute("role", "option");
+  option.setAttribute("aria-selected", "false");
+  const details = document.createElement("span");
+  const location = document.createElement("small");
+  location.append(highlighted([city, regions.of(country)].filter(Boolean).join(", "), term));
+  details.append(highlighted(name, term), location);
+  option.append(element("strong", code), details,
+    element("small", `${format.format(count)} destination${count === 1 ? "" : "s"}`));
+  option.addEventListener("click", () => selectOrigin(code));
+  return option;
+}
+
+function setupAirportSearch(input) {
+  const popup = byId("airport-popup");
+  const list = byId("suggestions");
+  const clear = byId("airport-clear");
+  let matches = [];
+  let active = -1;
+
+  function close() {
+    popup.hidden = true;
+    active = -1;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  }
+
+  function show() {
+    close();
+    clear.hidden = !input.value;
+    const term = input.value === airportLabel(origin) ? "" : normalize(input.value);
+    matches = term ? findAirports(term) : recentCodes.map(code => airports[code]);
+    if (!term && !matches.length) return;
+    byId("airport-recent").hidden = Boolean(term);
+    list.setAttribute("aria-label", term ? "Departure airports" : "Recent airports");
+    byId("airport-hints").hidden = !matches.length;
+    list.replaceChildren(...matches.map(airport => airportOption(airport, term)));
+    byId("airport-empty").hidden = matches.length > 0;
+    popup.hidden = false;
+    list.scrollTop = 0;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  clear.addEventListener("click", () => {
+    input.value = "";
+    input.focus();
+    show();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
+        event.target.isContentEditable || event.target.matches("input, textarea, select")) return;
+    event.preventDefault();
+    input.focus();
+    input.select();
+  });
+
+  // Only select the committed airport. Preserve unfinished searches and caret edits.
+  let firstClick = false;
+  input.addEventListener("pointerdown", () => {
+    firstClick = document.activeElement !== input;
+  });
+  input.addEventListener("focus", () => {
+    if (input.value === airportLabel(origin)) input.select();
+    show();
+  });
+  input.addEventListener("click", () => {
+    // Some browsers place the caret after focus, on pointer release.
+    if (firstClick && input.selectionStart === input.selectionEnd &&
+        input.value === airportLabel(origin)) input.select();
+    if (popup.hidden) show();
+    firstClick = false;
+  });
+  input.addEventListener("input", show);
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      input.value = airportLabel(origin);
+      clear.hidden = false;
+      input.select();
+      return close();
+    }
+    if (event.key === "Tab" && !event.shiftKey && active >= 0) {
+      selectOrigin(matches[active].code);
+      return close(); // Let the browser move focus normally.
+    }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    if (popup.hidden) show();
+    if (popup.hidden || !matches.length) return;
+    list.children[active]?.setAttribute("aria-selected", "false");
+    const last = matches.length - 1;
+    active = event.key === "ArrowDown" ? (active === last ? 0 : active + 1) :
+      (active <= 0 ? last : active - 1);
+    const option = list.children[active];
+    option.setAttribute("aria-selected", "true");
+    input.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  });
+
+  // Keep focus through click, while leaving touch gestures free to scroll.
+  popup.addEventListener("mousedown", (event) => event.preventDefault());
+  popup.addEventListener("click", close);
+  document.addEventListener("pointerdown", (event) => {
+    if (event.target !== input && !popup.contains(event.target)) close();
+  });
+  byId("search-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const value = input.value.trim();
+    const match = matches[active] ?? (value === airportLabel(origin) ? origin : findAirports(value)[0]);
+    if (match) {
+      close();
+      selectOrigin(match.code);
+    } else {
+      input.focus();
+      show();
+    }
   });
 }
 
 function setupControls() {
   const input = byId("airport");
-  input.addEventListener("input", () => {
-    const options = findAirports(input.value).slice(0, 25).map((airport) => {
-      const option = document.createElement("option");
-      option.value = airportLabel(airport);
-      return option;
-    });
-    byId("suggestions").replaceChildren(...options);
-  });
-  byId("search-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const value = input.value.trim();
-    const match = catalog.find((airport) => airportLabel(airport) === value) ?? findAirports(value)[0];
-    if (match) selectOrigin(match.code);
-    else byId("status").textContent = "No matching airport. Try a city, airport name or IATA code.";
-  });
+  setupAirportSearch(input);
   for (const id of ["minimum", "maximum"]) {
     byId(id).addEventListener("input", () => {
       const minimum = byId("minimum");
@@ -311,8 +466,12 @@ async function start() {
     airports = Object.fromEntries(Object.entries(airportData)
       .map(([code, airport]) => [code, { ...airport, code }]));
     routes = routeData;
-    catalog = Object.values(airports).map((airport) => ({
-      ...airport, search: normalize(`${airport.code} ${airport.city} ${airport.name}`),
+    loadRecentAirports();
+    // Stable ordering within each search rank favors the busiest hubs.
+    const outboundCount = airport => routes[airport.code]?.length ?? 0;
+    catalog = Object.values(airports).sort((a, b) => outboundCount(b) - outboundCount(a)).map((airport) => ({
+      airport, code: normalize(airport.code), city: normalize(airport.city),
+      name: normalize(airport.name), country: normalize(regions.of(airport.country)),
     }));
     const requested = new URLSearchParams(location.search).get("airport")?.toUpperCase();
     const code = Object.hasOwn(airports, requested) ? requested :
