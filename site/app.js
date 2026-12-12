@@ -244,17 +244,62 @@ function selectOrigin(code, updateUrl = true) {
   viewAirport(origin);
 }
 
+// Key aliases by IATA so they never expand to unrelated cities with the same name.
+const cityAliases = {
+  MUC: ["München", "Muenchen"], VIE: ["Wien"],
+  PEK: ["Peking"], PKX: ["Peking"], PRG: ["Praha"],
+  FCO: ["Roma"], CIA: ["Roma"], FLR: ["Florence"],
+  CPH: ["København", "Kobenhavn"], CGN: ["Koeln"],
+  ZRH: ["Zuerich"], HEL: ["Helsingfors"],
+  BOM: ["Bombay"], CCU: ["Calcutta"], MAA: ["Madras"],
+  SGN: ["Saigon"], BKK: ["Krung Thep"], DMK: ["Krung Thep"],
+};
+
+function withinOneEdit(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
+  if (a.length > b.length) return a.slice(i + 1) === b.slice(i);
+  return a.slice(i + 1) === b.slice(i + 1) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+
 function findAirports(query) {
   const term = normalize(query);
-  if (!term) return [];
+  if (!term) return { matches: [] };
   const ranks = Array.from({ length: 8 }, () => []);
-  for (const { airport, code, city, name, country } of catalog) {
-    const rank = code === term ? 0 : city === term ? 1 : name === term ? 2 :
-      city.startsWith(term) ? 3 : code.startsWith(term) ? 4 :
-      city.includes(term) ? 5 : name.includes(term) ? 6 : country.includes(term) ? 7 : -1;
+  for (const { airport, code, city, name, country, aliases } of catalog) {
+    const rank = code === term ? 0 : city === term || aliases.includes(term) ? 1 :
+      name === term ? 2 : city.startsWith(term) ||
+      (term.length >= 3 && aliases.some(alias => alias.startsWith(term))) ? 3 :
+      code.startsWith(term) ? 4 : city.includes(term) ? 5 :
+      name.includes(term) ? 6 : country.includes(term) ? 7 : -1;
     if (rank >= 0) ranks[rank].push(airport);
   }
-  return ranks.flat().slice(0, 25);
+  const matches = ranks.flat().slice(0, 25);
+  // Never guess a short code or displace a direct match.
+  if (matches.length || term.length < 5) return { matches };
+
+  const cities = [], names = [];
+  for (const { airport, cityTerms, nameTerms } of catalog) {
+    if (cityTerms.some(word => withinOneEdit(term, word))) cities.push(airport);
+    else if (nameTerms.some(word => withinOneEdit(term, word))) names.push(airport);
+  }
+  return { matches: cities.concat(names).slice(0, 25), similar: true };
+}
+
+function searchEntry(airport) {
+  const city = normalize(airport.city);
+  const name = normalize(airport.name);
+  const aliases = (cityAliases[airport.code] ?? []).map(normalize);
+  const words = text => text.split(/[^\p{L}\p{N}]+/u).filter(word => word.length >= 4);
+  return {
+    airport, code: normalize(airport.code), city, name, aliases,
+    country: normalize(regions.of(airport.country)),
+    cityTerms: [city.split(" (")[0], ...words(city), ...aliases],
+    nameTerms: words(name),
+  };
 }
 
 function highlighted(text, term) {
@@ -307,10 +352,13 @@ function setupAirportSearch(input) {
     close();
     clear.hidden = !input.value;
     const term = input.value === airportLabel(origin) ? "" : normalize(input.value);
-    matches = term ? findAirports(term) : recentCodes.map(code => airports[code]);
+    const result = term ? findAirports(term) : { matches: recentCodes.map(code => airports[code]) };
+    matches = result.matches;
     if (!term && !matches.length) return;
-    byId("airport-recent").hidden = Boolean(term);
-    list.setAttribute("aria-label", term ? "Departure airports" : "Recent airports");
+    const heading = byId("airport-heading");
+    heading.textContent = !term ? "Recent airports" : result.similar ? "Similar matches" : "";
+    heading.hidden = !heading.textContent || !matches.length;
+    list.setAttribute("aria-label", heading.hidden ? "Departure airports" : heading.textContent);
     byId("airport-hints").hidden = !matches.length;
     list.replaceChildren(...matches.map(airport => airportOption(airport, term)));
     byId("airport-empty").hidden = matches.length > 0;
@@ -385,7 +433,7 @@ function setupAirportSearch(input) {
   byId("search-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const value = input.value.trim();
-    const match = matches[active] ?? (value === airportLabel(origin) ? origin : findAirports(value)[0]);
+    const match = matches[active] ?? (value === airportLabel(origin) ? origin : findAirports(value).matches[0]);
     if (match) {
       close();
       selectOrigin(match.code);
@@ -469,10 +517,7 @@ async function start() {
     loadRecentAirports();
     // Stable ordering within each search rank favors the busiest hubs.
     const outboundCount = airport => routes[airport.code]?.length ?? 0;
-    catalog = Object.values(airports).sort((a, b) => outboundCount(b) - outboundCount(a)).map((airport) => ({
-      airport, code: normalize(airport.code), city: normalize(airport.city),
-      name: normalize(airport.name), country: normalize(regions.of(airport.country)),
-    }));
+    catalog = Object.values(airports).sort((a, b) => outboundCount(b) - outboundCount(a)).map(searchEntry);
     const requested = new URLSearchParams(location.search).get("airport")?.toUpperCase();
     const code = Object.hasOwn(airports, requested) ? requested :
       Object.hasOwn(airports, "HEL") ? "HEL" : Object.keys(routes)[0];

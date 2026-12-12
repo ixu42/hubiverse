@@ -254,8 +254,8 @@ body > footer { border-top: 1px solid #25364a; margin-top: 1.1rem; padding-top: 
 }
 #airport-clear:hover { color: var(--cyan); background: #23384e; }
 #suggestions mark { color: inherit; background: #33d9d425; font-weight: 700; border-radius: 2px; }
-#airport-recent, #airport-hints { padding: .6rem 1rem; color: var(--muted); font-size: .75rem; }
-#airport-recent { letter-spacing: .075em; text-transform: uppercase; }
+#airport-heading, #airport-hints { padding: .6rem 1rem; color: var(--muted); font-size: .75rem; }
+#airport-heading { letter-spacing: .075em; text-transform: uppercase; }
 #airport-hints { display: flex; gap: 1.5rem; border-top: 1px solid var(--line); }
 @media (max-width: 520px), (hover: none) {
   #airport-hints { display: none; }

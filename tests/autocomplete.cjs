@@ -150,10 +150,41 @@ test("Shanghai results use route counts and recents persist in selection order",
   await page.reload();
   await page.waitForFunction(() => !document.querySelector("#airport").disabled, null, { polling: 50 });
   await input.focus();
-  assert.ok(await page.locator("#airport-recent").isVisible());
+  assert.ok(await page.locator("#airport-heading").isVisible());
   assert.deepEqual(await codes.allTextContents(), ["SHA", "CDG", "GRU", "PVG", "LHR"]);
   await input.press("ArrowDown");
   await input.press("ArrowDown");
   await input.press("Enter");
   assert.equal(await page.locator("#origin-code").textContent(), "CDG");
+});
+
+test("city aliases rank ahead of unrelated name matches", async t => {
+  const { input, codes } = await openSearch(t);
+  for (const [query, code] of [["MÜNCHEN", "MUC"], ["munchen", "MUC"], ["Wien", "VIE"], ["Praha", "PRG"]]) {
+    await input.fill(query);
+    assert.equal(await codes.first().textContent(), code);
+  }
+  await input.fill("Peking");
+  assert.deepEqual((await codes.allTextContents()).slice(0, 2).sort(), ["PEK", "PKX"]);
+});
+
+test("typos offer selectable suggestions only after direct matching fails", async t => {
+  const { page, input, codes } = await openSearch(t);
+  const heading = page.locator("#airport-heading");
+  for (const query of ["shangai", "shanghhai", "shanghia", "shanghay"]) {
+    await input.fill(query);
+    assert.equal(await heading.innerText(), "SIMILAR MATCHES");
+    assert.deepEqual((await codes.allTextContents()).slice(0, 2).sort(), ["PVG", "SHA"]);
+  }
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  const code = await codes.nth(1).textContent();
+  await input.press("Enter");
+  assert.equal(await page.locator("#origin-code").textContent(), code);
+  await input.fill("heathrw");
+  assert.equal(await codes.first().textContent(), "LHR");
+  for (const direct of ["SHA", "Shanghai", "LHR"]) {
+    await input.fill(direct);
+    assert.ok(await heading.isHidden());
+  }
 });
